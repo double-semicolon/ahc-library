@@ -1,0 +1,208 @@
+import os
+import re
+import sys
+import unicodedata
+
+import lib
+
+KIND = {"start": "入口", "guide": "手順書", "pattern": "技法", "part": "部品", "example": "通し例", "problem": "過去問"}
+DROP = re.compile(r"[\s・･,、。.\-_ー‐−–—~〜()（）\[\]「」『』`'\"*:：;|/\\]")
+
+
+def norm(s):
+    s = unicodedata.normalize("NFKC", s).lower()
+    s = "".join(chr(ord(c) - 0x60) if "ァ" <= c <= "ヶ" else c for c in s)
+    return DROP.sub("", s)
+
+
+def synonyms():
+    out = []
+    p = os.path.join(lib.HERE, "synonyms.txt")
+    if os.path.exists(p):
+        with open(p, encoding="utf-8") as f:
+            for line in f:
+                line = line.split("#")[0].strip()
+                if line:
+                    g = [norm(x) for x in line.split(",") if norm(x)]
+                    if len(g) >= 2:
+                        out.append(g)
+    return out
+
+
+def alts(term, syn):
+    t = norm(term)
+    out = [t]
+    for g in syn:
+        if t in g:
+            out += [x for x in g if x not in out]
+    return out
+
+
+def plain(s):
+    s = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", s)
+    s = s.replace("`", "").replace("**", "")
+    return s.strip().strip("|").strip()
+
+
+def fields(c):
+    out = getattr(c, "_fs", None)
+    if out is not None:
+        return out
+    out = []
+    out.append((100, 0, norm(c.title), c.title))
+    for w in c.words:
+        out.append((80, 0, norm(w), w))
+    out.append((60, 0, norm(c.slug), c.slug))
+    for i in range(c.body, len(c.lines)):
+        s = c.lines[i]
+        if not s.strip() or s.startswith("```") or s.startswith("# ") or re.fullmatch(r"[|\-: ]+", s):
+            continue
+        if i in c.code:
+            w = 8
+        elif s.startswith("#"):
+            w = 50
+        elif s.lstrip().startswith("|"):
+            w = 30
+        else:
+            w = 20
+        out.append((w, i + 1, norm(s), plain(s)))
+    c._fs = out
+    return out
+
+
+def search(query, cs=None, syn=None, partial=False):
+    cs = cs if cs is not None else lib.cards(with_start=True)
+    syn = syn if syn is not None else synonyms()
+    terms = [alts(t, syn) for t in re.split(r"[\s　]+", query.strip()) if norm(t)]
+    res = []
+    for c in cs:
+        fs = fields(c)
+        score = 0
+        hit = {}
+        got = 0
+        for al in terms:
+            best = 0
+            for w, line, text, raw in fs:
+                if any(a in text for a in al):
+                    g = w
+                    if line == 0 and any(a == text for a in al):
+                        g += 30 if w == 100 else 10
+                    elif w == 100 and any(text.startswith(a) for a in al):
+                        g += 15
+                    best = max(best, g)
+                    if line:
+                        hit[line] = (max(hit.get(line, (0, ""))[0], w) + (10 if line in hit else 0), raw)
+            if best:
+                got += 1
+                score += best
+        if terms and (got == len(terms) or (partial and got)):
+            if c.kind == "start":
+                score -= 40
+            lines = sorted(hit.items(), key=lambda x: (-x[1][0], x[0]))
+            res.append((got, score, c, lines))
+    res.sort(key=lambda x: (-x[0], -x[1], -min(len(x[3]), 30), x[2].path))
+    return [(s, c, lines) for g, s, c, lines in res]
+
+
+def near(query, cs=None):
+    cs = cs if cs is not None else lib.cards(with_start=True)
+    qs = []
+    for t in re.split(r"[\s　]+", query.strip()):
+        t = norm(t)
+        for i in range(len(t) - 1):
+            if t[i:i + 2] not in qs:
+                qs.append(t[i:i + 2])
+    need = max(2, (len(qs) + 1) // 2)
+    res = []
+    for c in cs:
+        best = {}
+        hit = {}
+        for w, line, text, raw in fields(c):
+            n = 0
+            for g in qs:
+                if g in text:
+                    n += 1
+                    if w > best.get(g, 0):
+                        best[g] = w
+            if line and n >= 2:
+                hit[line] = (n * w, raw)
+        if qs and len(best) >= need:
+            score = sum(best.values()) - (40 if c.kind == "start" else 0)
+            lines = sorted(hit.items(), key=lambda x: (-x[1][0], x[0]))
+            res.append((len(best), score, c, lines))
+    res.sort(key=lambda x: (-x[0], -x[1], x[2].path))
+    return [(s, c, lines) for g, s, c, lines in res]
+
+
+def find_all(query, cs=None, syn=None):
+    cs = cs if cs is not None else lib.cards(with_start=True)
+    syn = syn if syn is not None else synonyms()
+    out = search(query, cs, syn)
+    n = len(out)
+    seen = {c.path for s, c, lines in out}
+    for r in (search(query, cs, syn, partial=True), near(query, cs)):
+        for x in r:
+            if x[1].path not in seen:
+                seen.add(x[1].path)
+                out.append(x)
+    return out, n
+
+
+def group(c):
+    return "past" if c.kind == "problem" else "main"
+
+
+def show(res, top, per):
+    base = os.path.relpath(lib.ROOT, os.getcwd()).replace("\\", "/")
+    pre = "" if base == "." else base + "/"
+    for k, (score, c, lines) in enumerate(res[:top]):
+        tag = KIND.get(c.kind, "")
+        info = "・".join(x for x in (tag, lib.AREA_NAME.get(c.area, "")) if x)
+        print(str(k + 1) + ". " + c.title + " ［" + info + "］")
+        print("   " + pre + c.path)
+        for line, (w, raw) in sorted(lines[:per]):
+            t = raw if len(raw) <= 70 else raw[:70] + "…"
+            print("   " + pre + c.path + ":" + str(line) + "  " + t)
+    if len(res) > top:
+        print("ほかに " + str(len(res) - top) + " 枚（-n " + str(len(res)) + " で全部出す）")
+
+
+def main():
+    lib.utf8()
+    args = sys.argv[1:]
+    top, per = 8, 3
+    words = []
+    i = 0
+    while i < len(args):
+        if args[i] == "-n" and i + 1 < len(args):
+            top = int(args[i + 1])
+            i += 2
+        elif args[i] == "-l" and i + 1 < len(args):
+            per = int(args[i + 1])
+            i += 2
+        else:
+            words.append(args[i])
+            i += 1
+    q = " ".join(words)
+    if not q.strip():
+        print("使い方: python tools/find.py 言葉 [言葉 …]  [-n 出す枚数] [-l 1枚あたりの行数]")
+        print("例: python tools/find.py 温度    python tools/find.py 長方形 重ならない    python tools/find.py 2-opt")
+        return
+    res, n = find_all(q)
+    if not res:
+        print("見つかりません。言葉を短くするか、別の言い方で試してください。別名は tools/synonyms.txt に足せます。")
+        return
+    if n == 0:
+        print("全部の言葉を含むカードは無いので、近いカードを出します。")
+    a = [x for x in res if group(x[1]) == "main"]
+    b = [x for x in res if group(x[1]) == "past"]
+    if a:
+        print("== 手順書・技法・部品・通し例")
+        show(a, top, per)
+    if b:
+        print("== 過去問")
+        show(b, top, per)
+
+
+if __name__ == "__main__":
+    main()

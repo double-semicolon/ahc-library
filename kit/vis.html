@@ -1,0 +1,460 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>vis: 図形とグラフ</title>
+<style>
+:root { color-scheme: light; }
+body { margin: 0; font-family: "Segoe UI", "Yu Gothic UI", "Meiryo", sans-serif; font-size: 14px; color: #1c2430; background: #f4f5f7; }
+header { padding: 8px 12px; background: #fff; border-bottom: 1px solid #d5d9e0; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+header b { font-size: 15px; margin-right: 8px; }
+button, select, input[type=file] { font: inherit; }
+button { padding: 3px 10px; border: 1px solid #aab2bf; background: #fff; border-radius: 4px; cursor: pointer; }
+button:hover { background: #eaf1fb; }
+main { padding: 10px 12px; }
+#src { width: 100%; height: 90px; box-sizing: border-box; font-family: Consolas, monospace; font-size: 12px; }
+#stat { color: #44505f; margin: 6px 0; }
+#err { color: #b00020; white-space: pre-wrap; }
+.bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0; }
+.bar input[type=range] { flex: 1; min-width: 160px; }
+#cap { font-family: Consolas, monospace; min-width: 12em; }
+#pos { font-family: Consolas, monospace; color: #44505f; min-width: 14em; text-align: right; }
+canvas { background: #fff; border: 1px solid #d5d9e0; display: block; width: 100%; }
+#cv { height: 68vh; cursor: grab; }
+#ch { height: 340px; margin-top: 4px; }
+.box { display: none; }
+details { margin: 8px 0; background: #fff; border: 1px solid #d5d9e0; border-radius: 4px; padding: 6px 10px; }
+table { border-collapse: collapse; margin: 6px 0; }
+td, th { border: 1px solid #d5d9e0; padding: 2px 8px; text-align: left; }
+code { font-family: Consolas, monospace; background: #eef0f3; padding: 0 3px; }
+</style>
+</head>
+<body>
+<header>
+<b>vis</b>
+<input type="file" id="file">
+<button id="draw">下の文字を描く</button>
+<button id="demo">例を入れる</button>
+<span>ファイルをこの画面に落としてもよい</span>
+</header>
+<main>
+<textarea id="src" placeholder="解答が出した行をここに貼る（vis.txt の中身、標準エラーの丸ごと、時刻とスコアの列、CSV）"></textarea>
+<div id="stat"></div>
+<div id="err"></div>
+
+<div class="box" id="shapes">
+<div class="bar">
+<button id="first" title="Home">|&lt;</button>
+<button id="prev" title="←">&lt;</button>
+<button id="play" title="スペース">再生</button>
+<button id="next" title="→">&gt;</button>
+<button id="last" title="End">&gt;|</button>
+<input type="range" id="sl" min="0" max="0" value="0">
+<span id="no"></span>
+<select id="fps"><option value="1">1 コマ/秒</option><option value="2">2 コマ/秒</option><option value="5" selected>5 コマ/秒</option><option value="10">10 コマ/秒</option><option value="30">30 コマ/秒</option><option value="60">60 コマ/秒</option></select>
+<label><input type="checkbox" id="flip"> y を上向きに</label>
+<button id="fit">全体を表示</button>
+</div>
+<div class="bar"><span id="cap"></span><span style="flex:1"></span><span id="pos"></span></div>
+<canvas id="cv"></canvas>
+</div>
+
+<div class="box" id="chart">
+<div class="bar">
+<b>グラフ</b>
+<span id="cols" style="display:none">横 <select id="xc"></select> 縦 <select id="yc"></select></span>
+<label><input type="checkbox" id="lx"> 横を対数</label>
+<label><input type="checkbox" id="ly"> 縦を対数</label>
+<label><input type="checkbox" id="dots"> 点で描く</label>
+<span style="flex:1"></span><span id="cpos" style="font-family:Consolas,monospace;color:#44505f"></span>
+</div>
+<canvas id="ch"></canvas>
+</div>
+
+<details>
+<summary>書式（1 行に 1 つ。知らない行は読み飛ばすので、標準エラーを丸ごと貼ってよい）</summary>
+<table>
+<tr><th>行</th><th>描くもの</th></tr>
+<tr><td><code>rect x y w h 色</code></td><td>左上 (x, y)、幅 w、高さ h の塗った長方形</td></tr>
+<tr><td><code>box x y w h 色</code></td><td>同じ長方形の枠だけ</td></tr>
+<tr><td><code>line x1 y1 x2 y2 色 太さ</code></td><td>線分。太さは画面の点の数（省くと 1.5）</td></tr>
+<tr><td><code>arrow x1 y1 x2 y2 色</code></td><td>矢印（x2, y2 の側に矢じり）</td></tr>
+<tr><td><code>circle x y r 色</code></td><td>中心 (x, y)、半径 r の塗った円</td></tr>
+<tr><td><code>ring x y r 色</code></td><td>同じ円の枠だけ</td></tr>
+<tr><td><code>dot x y 色</code></td><td>拡大しても大きさが変わらない点</td></tr>
+<tr><td><code>poly x1 y1 x2 y2 x3 y3 … 色</code></td><td>塗った多角形</td></tr>
+<tr><td><code>text x y 文字</code></td><td>(x, y) を中心に文字（行の残り全部）</td></tr>
+<tr><td><code>cell i j 色 文字</code></td><td>マス目の i 行 j 列（左上が 0 行 0 列）を塗り、文字があればまん中に書く</td></tr>
+<tr><td><code>frame 説明</code></td><td>ここまでを 1 コマにして、次のコマを始める。説明はコマの上に出る</td></tr>
+<tr><td><code>keep</code></td><td>このコマにここまで描いたものを、以後の全部のコマにも描く（動かない背景用）</td></tr>
+<tr><td><code>plot x y 名前</code></td><td>グラフの点。名前ごとに 1 本の折れ線になる</td></tr>
+<tr><td><code>数 数</code> だけの行</td><td>グラフの点（時刻 スコア）。3 列以上あれば、1 列目が横、残りが 1 本ずつ</td></tr>
+<tr><td>1 行目が見出しの CSV</td><td>表として読み、横と縦の列を選んで点で描く</td></tr>
+</table>
+<p>色は省ける。<code>red</code> などの名前か <code>#ff8800</code>、半透明は <code>#ff880080</code>。座標は x が右、y が下（マス目と同じ）。大きさは全部のコマが入るように自動で合わせる。</p>
+<p>操作: ホイールで拡大、ドラッグで移動、ダブルクリックで全体表示。← → でコマ送り、スペースで再生。</p>
+</details>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const PAL = ["#2f6fbb", "#d9541e", "#2e9a57", "#8a4fbf", "#c29a12", "#1b9aa8", "#c2407a", "#6b7480"];
+let frames = [], series = [], table = null, cur = 0, timer = null;
+let view = { s: 1, cx: 0, cy: 0 }, bb = null;
+let hover = null;
+
+window.addEventListener("error", e => { $("err").textContent += "エラー: " + e.message + "\n"; });
+
+function num(t) { return t !== undefined && t !== "" && isFinite(Number(t)); }
+
+function parse(text) {
+  frames = []; series = []; table = null;
+  const lines = text.split(/\r?\n/);
+  let k0 = 0;
+  while (k0 < lines.length && !lines[k0].trim()) k0++;
+  if (k0 < lines.length) {
+    const h = lines[k0].split(/[,\t]/).map(x => x.trim());
+    if (h.length >= 2 && h.some(x => !num(x)) && /[,\t]/.test(lines[k0]) && !/^(rect|box|line|arrow|circle|ring|dot|poly|text|cell|frame|keep|plot)\s/.test(lines[k0].trim())) {
+      const rows = [];
+      for (let k = k0 + 1; k < lines.length; k++) {
+        if (!lines[k].trim()) continue;
+        rows.push(lines[k].split(/[,\t]/).map(x => x.trim()));
+      }
+      const ok = h.map((_, c) => rows.length > 0 && rows.every(r => num(r[c])));
+      table = { head: h, rows: rows, ok: ok };
+      return { shapes: 0, pts: rows.length, bad: 0, first: "" };
+    }
+  }
+  const sm = new Map();
+  let fr = { cap: "", items: [], n0: 0 }, keep = [], shapes = 0, pts = 0, bad = 0, first = "";
+  const add = o => { fr.items.push(o); shapes++; };
+  const put = (name, x, y) => {
+    if (!sm.has(name)) sm.set(name, { name: name, pts: [] });
+    sm.get(name).pts.push([x, y]); pts++;
+  };
+  for (const raw of lines) {
+    const s = raw.trim();
+    if (!s) continue;
+    const t = s.split(/\s+/), c = t[0];
+    const v = t.slice(1).map(Number);
+    const okn = n => t.length > n && v.slice(0, n).every(isFinite);
+    if (c === "frame") { fr.cap = s.slice(5).trim(); frames.push(fr); fr = { cap: "", items: keep.slice(), n0: keep.length }; }
+    else if (c === "keep") { keep = fr.items.slice(); fr.n0 = keep.length; }
+    else if ((c === "rect" || c === "box") && okn(4)) add({ k: c, x: v[0], y: v[1], w: v[2], h: v[3], c: t[5] });
+    else if ((c === "line" || c === "arrow") && okn(4)) add({ k: c, x: v[0], y: v[1], x2: v[2], y2: v[3], c: t[5], lw: num(t[6]) ? Number(t[6]) : 1.5 });
+    else if ((c === "circle" || c === "ring") && okn(3)) add({ k: c, x: v[0], y: v[1], r: v[2], c: t[4] });
+    else if (c === "dot" && okn(2)) add({ k: c, x: v[0], y: v[1], c: t[3] });
+    else if (c === "text" && okn(2)) add({ k: c, x: v[0], y: v[1], s: s.replace(/^\S+\s+\S+\s+\S+\s*/, "") });
+    else if (c === "cell" && okn(2)) add({ k: c, x: v[1], y: v[0], c: t[3], s: t.slice(4).join(" ") });
+    else if (c === "poly") {
+      let n = 0;
+      while (n < v.length && isFinite(v[n]) && t[n + 1] !== "") n++;
+      n -= n % 2;
+      if (n >= 6) add({ k: c, p: v.slice(0, n), c: t[n + 1] }); else { bad++; if (!first) first = s; }
+    }
+    else if (c === "plot" && okn(2)) put(t.slice(3).join(" ") || "値", v[0], v[1]);
+    else if (t.length >= 2 && t.every(num)) { for (let i = 1; i < t.length; i++) put(t.length === 2 ? "値" : "列" + (i + 1), Number(t[0]), Number(t[i])); }
+    else { bad++; if (!first) first = s; }
+  }
+  if (fr.items.length > fr.n0 || (frames.length === 0 && fr.items.length > 0)) frames.push(fr);
+  series = [...sm.values()];
+  return { shapes: shapes, pts: pts, bad: bad, first: first };
+}
+
+function bounds() {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  const e = (x, y) => { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; };
+  for (const f of frames) for (const o of f.items) {
+    if (o.k === "rect" || o.k === "box") { e(o.x, o.y); e(o.x + o.w, o.y + o.h); }
+    else if (o.k === "line" || o.k === "arrow") { e(o.x, o.y); e(o.x2, o.y2); }
+    else if (o.k === "circle" || o.k === "ring") { e(o.x - o.r, o.y - o.r); e(o.x + o.r, o.y + o.r); }
+    else if (o.k === "cell") { e(o.x, o.y); e(o.x + 1, o.y + 1); }
+    else if (o.k === "poly") { for (let i = 0; i < o.p.length; i += 2) e(o.p[i], o.p[i + 1]); }
+    else e(o.x, o.y);
+  }
+  if (x0 > x1) return null;
+  if (x1 - x0 < 1e-9) { x0 -= 0.5; x1 += 0.5; }
+  if (y1 - y0 < 1e-9) { y0 -= 0.5; y1 += 0.5; }
+  return { x0: x0, y0: y0, x1: x1, y1: y1 };
+}
+
+function size(cv) {
+  const d = window.devicePixelRatio || 1;
+  const w = Math.max(50, cv.clientWidth), h = Math.max(50, cv.clientHeight);
+  if (cv.width !== Math.round(w * d) || cv.height !== Math.round(h * d)) { cv.width = Math.round(w * d); cv.height = Math.round(h * d); }
+  const g = cv.getContext("2d");
+  g.setTransform(d, 0, 0, d, 0, 0);
+  return { g: g, w: w, h: h };
+}
+
+function fit() {
+  if (!bb) return;
+  const cv = $("cv"), w = Math.max(50, cv.clientWidth), h = Math.max(50, cv.clientHeight);
+  view.s = Math.min((w - 40) / (bb.x1 - bb.x0), (h - 40) / (bb.y1 - bb.y0));
+  view.cx = (bb.x0 + bb.x1) / 2; view.cy = (bb.y0 + bb.y1) / 2;
+}
+
+function sy() { return $("flip").checked ? -1 : 1; }
+
+function col(g, c, d, stroke) {
+  if (stroke) { g.strokeStyle = d; if (c) g.strokeStyle = c; }
+  else { g.fillStyle = d; if (c) g.fillStyle = c; }
+}
+
+function render() {
+  if (!frames.length) return;
+  const { g, w, h } = size($("cv"));
+  g.clearRect(0, 0, w, h);
+  const s = view.s, f = sy();
+  const X = x => (x - view.cx) * s + w / 2, Y = y => (y - view.cy) * s * f + h / 2;
+  const fr = frames[cur];
+  g.lineJoin = "round"; g.lineCap = "round"; g.textAlign = "center"; g.textBaseline = "middle";
+  for (const o of fr.items) {
+    if (o.k === "rect" || o.k === "cell") {
+      const ww = o.k === "cell" ? 1 : o.w, hh = o.k === "cell" ? 1 : o.h;
+      const xa = X(o.x), xb = X(o.x + ww), ya = Y(o.y), yb = Y(o.y + hh);
+      col(g, o.c, "#9db7d5", false);
+      g.fillRect(Math.min(xa, xb), Math.min(ya, yb), Math.abs(xb - xa), Math.abs(yb - ya));
+      if (o.k === "cell") {
+        if (s >= 6) { g.strokeStyle = "#00000022"; g.lineWidth = 1; g.strokeRect(Math.min(xa, xb), Math.min(ya, yb), Math.abs(xb - xa), Math.abs(yb - ya)); }
+        if (o.s && s >= 9) { g.fillStyle = "#111"; g.font = Math.min(18, Math.max(8, s * 0.45)) + "px Consolas, monospace"; g.fillText(o.s, (xa + xb) / 2, (ya + yb) / 2); }
+      }
+    } else if (o.k === "box") {
+      const xa = X(o.x), xb = X(o.x + o.w), ya = Y(o.y), yb = Y(o.y + o.h);
+      col(g, o.c, "#333", true); g.lineWidth = 1.5;
+      g.strokeRect(Math.min(xa, xb), Math.min(ya, yb), Math.abs(xb - xa), Math.abs(yb - ya));
+    } else if (o.k === "line" || o.k === "arrow") {
+      const xa = X(o.x), ya = Y(o.y), xb = X(o.x2), yb = Y(o.y2);
+      col(g, o.c, "#333", true); g.lineWidth = o.lw;
+      g.beginPath(); g.moveTo(xa, ya); g.lineTo(xb, yb); g.stroke();
+      if (o.k === "arrow") {
+        const a = Math.atan2(yb - ya, xb - xa), L = Math.min(10, Math.hypot(xb - xa, yb - ya) * 0.45);
+        g.beginPath(); g.moveTo(xb, yb); g.lineTo(xb - L * Math.cos(a - 0.45), yb - L * Math.sin(a - 0.45));
+        g.moveTo(xb, yb); g.lineTo(xb - L * Math.cos(a + 0.45), yb - L * Math.sin(a + 0.45)); g.stroke();
+      }
+    } else if (o.k === "circle" || o.k === "ring" || o.k === "dot") {
+      const r = o.k === "dot" ? 3 : Math.max(0.5, o.r * s);
+      g.beginPath(); g.arc(X(o.x), Y(o.y), r, 0, Math.PI * 2);
+      if (o.k === "ring") { col(g, o.c, "#333", true); g.lineWidth = 1.5; g.stroke(); }
+      else { col(g, o.c, o.k === "dot" ? "#333" : "#9db7d5", false); g.fill(); }
+    } else if (o.k === "poly") {
+      g.beginPath(); g.moveTo(X(o.p[0]), Y(o.p[1]));
+      for (let i = 2; i < o.p.length; i += 2) g.lineTo(X(o.p[i]), Y(o.p[i + 1]));
+      g.closePath(); col(g, o.c, "#9db7d5", false); g.fill();
+    } else if (o.k === "text") {
+      g.font = "12px Consolas, monospace"; g.lineWidth = 3; g.strokeStyle = "#ffffffcc";
+      g.strokeText(o.s, X(o.x), Y(o.y)); g.fillStyle = "#111"; g.fillText(o.s, X(o.x), Y(o.y));
+    }
+  }
+  $("sl").value = cur;
+  $("no").textContent = (cur + 1) + " / " + frames.length;
+  $("cap").textContent = fr.cap;
+}
+
+function go(k) {
+  if (!frames.length) return;
+  cur = Math.min(frames.length - 1, Math.max(0, k));
+  render();
+}
+
+function stop() { if (timer) { clearInterval(timer); timer = null; $("play").textContent = "再生"; } }
+
+function play() {
+  if (timer) { stop(); return; }
+  if (cur >= frames.length - 1) cur = 0;
+  $("play").textContent = "止める";
+  timer = setInterval(() => { if (cur >= frames.length - 1) { stop(); return; } go(cur + 1); }, 1000 / Number($("fps").value));
+  render();
+}
+
+function fmt(v) {
+  if (v === 0) return "0";
+  const a = Math.abs(v);
+  if (a >= 1e7 || a < 1e-3) return v.toExponential(2);
+  return String(+v.toPrecision(4));
+}
+
+function ticks(lo, hi, n) {
+  const span = hi - lo || 1, raw = span / n, p = Math.pow(10, Math.floor(Math.log10(raw))), m = raw / p;
+  const st = (m < 1.5 ? 1 : m < 3.5 ? 2 : m < 7.5 ? 5 : 10) * p, out = [];
+  for (let v = Math.ceil(lo / st - 1e-9) * st; v <= hi + st * 1e-9; v += st) out.push(Math.abs(v) < st * 1e-9 ? 0 : v);
+  return out;
+}
+
+function lt(log, lo, hi, n) {
+  if (log) {
+    const out = [];
+    for (let v = Math.ceil(lo - 1e-9); v <= hi + 1e-9; v++) out.push(v);
+    if (out.length >= 2) return out.length > n * 2 ? out.filter(v => v % Math.ceil(out.length / n) === 0) : out;
+  }
+  return ticks(lo, hi, n);
+}
+
+function data() {
+  if (!table) return { ss: series, dots: $("dots").checked };
+  const x = Number($("xc").value), y = Number($("yc").value);
+  if (!(x >= 0) || !(y >= 0)) return { ss: [], dots: true };
+  return { ss: [{ name: table.head[y] + "（横: " + table.head[x] + "）", pts: table.rows.map(r => [Number(r[x]), Number(r[y])]) }], dots: true };
+}
+
+function chart() {
+  const d = data();
+  if (!d.ss.length) return;
+  const { g, w, h } = size($("ch"));
+  g.clearRect(0, 0, w, h);
+  const lx = $("lx").checked, ly = $("ly").checked;
+  const tx = v => lx ? Math.log10(v) : v, ty = v => ly ? Math.log10(v) : v;
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, drop = 0;
+  const ss = d.ss.map(s => ({ name: s.name, pts: s.pts.filter(p => { const ok = (!lx || p[0] > 0) && (!ly || p[1] > 0); if (!ok) drop++; return ok; }).map(p => [tx(p[0]), ty(p[1]), p[0], p[1]]) }));
+  for (const s of ss) for (const p of s.pts) { if (p[0] < x0) x0 = p[0]; if (p[0] > x1) x1 = p[0]; if (p[1] < y0) y0 = p[1]; if (p[1] > y1) y1 = p[1]; }
+  if (x0 > x1) { g.fillStyle = "#b00020"; g.font = "13px sans-serif"; g.fillText("描ける点が無い（対数の軸には 0 以下の値を置けない）", 20, 30); return; }
+  if (x1 - x0 < 1e-12) { x0 -= 0.5; x1 += 0.5; }
+  if (y1 - y0 < 1e-12) { y0 -= 0.5; y1 += 0.5; }
+  const py = (y1 - y0) * 0.05; y0 -= py; y1 += py;
+  const L = 78, R = 16, T = 14, B = 34;
+  const X = v => L + (v - x0) / (x1 - x0) * (w - L - R), Y = v => h - B - (v - y0) / (y1 - y0) * (h - T - B);
+  g.font = "12px Consolas, monospace"; g.lineWidth = 1;
+  g.textAlign = "center"; g.textBaseline = "top";
+  for (const v of lt(lx, x0, x1, Math.max(2, Math.floor(w / 110)))) {
+    g.strokeStyle = "#e3e6eb"; g.beginPath(); g.moveTo(X(v), T); g.lineTo(X(v), h - B); g.stroke();
+    g.fillStyle = "#44505f"; g.fillText(fmt(lx ? Math.pow(10, v) : v), X(v), h - B + 6);
+  }
+  g.textAlign = "right"; g.textBaseline = "middle";
+  for (const v of lt(ly, y0, y1, Math.max(2, Math.floor(h / 55)))) {
+    g.strokeStyle = "#e3e6eb"; g.beginPath(); g.moveTo(L, Y(v)); g.lineTo(w - R, Y(v)); g.stroke();
+    g.fillStyle = "#44505f"; g.fillText(fmt(ly ? Math.pow(10, v) : v), L - 6, Y(v));
+  }
+  g.strokeStyle = "#8a93a0"; g.strokeRect(L, T, w - L - R, h - T - B);
+  ss.forEach((s, i) => {
+    const c = PAL[i % PAL.length];
+    g.strokeStyle = c; g.fillStyle = c; g.lineWidth = 1.6;
+    if (d.dots) { for (const p of s.pts) { g.beginPath(); g.arc(X(p[0]), Y(p[1]), 2.6, 0, Math.PI * 2); g.fill(); } }
+    else { g.beginPath(); s.pts.forEach((p, k) => { if (k) g.lineTo(X(p[0]), Y(p[1])); else g.moveTo(X(p[0]), Y(p[1])); }); g.stroke(); }
+  });
+  g.textAlign = "left"; g.textBaseline = "middle";
+  let lxp = L + 10;
+  ss.forEach((s, i) => {
+    g.fillStyle = PAL[i % PAL.length]; g.fillRect(lxp, T + 8, 14, 3);
+    g.fillStyle = "#1c2430"; g.fillText(s.name, lxp + 18, T + 10);
+    lxp += 30 + g.measureText(s.name).width;
+  });
+  if (hover) {
+    let best = null, bd = 1e18;
+    ss.forEach((s, i) => { for (const p of s.pts) { const dd = Math.hypot(X(p[0]) - hover.x, Y(p[1]) - hover.y); if (dd < bd) { bd = dd; best = { p: p, i: i, name: s.name }; } } });
+    if (best && bd < 60) {
+      g.strokeStyle = "#1c2430"; g.lineWidth = 1; g.beginPath(); g.arc(X(best.p[0]), Y(best.p[1]), 5, 0, Math.PI * 2); g.stroke();
+      $("cpos").textContent = best.name + ": 横 " + fmt(best.p[2]) + "  縦 " + fmt(best.p[3]);
+    }
+  }
+  if (drop) { g.fillStyle = "#b00020"; g.textAlign = "right"; g.fillText("0 以下の点 " + drop + " 個は対数の軸に置けないので省いた", w - R - 6, T + 10); }
+}
+
+function load(text) {
+  stop();
+  $("err").textContent = "";
+  const r = parse(text);
+  bb = bounds();
+  cur = 0; hover = null;
+  $("shapes").style.display = frames.length ? "block" : "none";
+  const hasChart = table ? table.ok.filter(x => x).length >= 2 : series.length > 0;
+  $("chart").style.display = hasChart ? "block" : "none";
+  $("cols").style.display = table ? "inline" : "none";
+  if (table) {
+    const opts = table.head.map((n, i) => table.ok[i] ? "<option value=\"" + i + "\"></option>" : "").join("");
+    $("xc").innerHTML = opts; $("yc").innerHTML = opts;
+    for (const sel of [$("xc"), $("yc")]) for (const o of sel.options) o.textContent = table.head[Number(o.value)];
+    const idx = table.ok.map((x, i) => x ? i : -1).filter(i => i >= 0);
+    if (idx.length >= 2) { $("xc").value = idx[0]; $("yc").value = idx[1]; }
+  }
+  $("sl").max = Math.max(0, frames.length - 1);
+  let msg = table ? "表 " + table.rows.length + " 行（数の列: " + table.head.filter((_, i) => table.ok[i]).join(", ") + "）"
+    : "コマ " + frames.length + " 個、図形 " + r.shapes + " 個、グラフの点 " + r.pts + " 個";
+  if (r.bad) msg += "、読み飛ばした行 " + r.bad + " 行（最初のもの: " + r.first.slice(0, 60) + "）";
+  if (!frames.length && !hasChart) msg += "。描くものが無い。下の「書式」を見る";
+  $("stat").textContent = msg;
+  if (frames.length) { fit(); render(); }
+  if (hasChart) chart();
+}
+
+const DEMO = (() => {
+  const out = [];
+  const n = 8;
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) out.push("cell " + i + " " + j + " " + ((i + j) % 2 ? "#e9edf3" : "#f8f9fb"));
+  out.push("box 0 0 " + n + " " + n + " #555");
+  out.push("keep");
+  let x = 0, y = 0, sc = 100, best = 100;
+  const path = [[0, 0]];
+  for (let k = 0; k < 24; k++) {
+    if (k % 7 < 4 && x < n - 1) x++; else if (y < n - 1) y++; else x = (x + 3) % n;
+    path.push([x, y]);
+    for (let q = 0; q + 1 < path.length; q++) out.push("line " + (path[q][0] + 0.5) + " " + (path[q][1] + 0.5) + " " + (path[q + 1][0] + 0.5) + " " + (path[q + 1][1] + 0.5) + " #2f6fbb 2");
+    out.push("cell " + y + " " + x + " #ffd27a " + k);
+    out.push("circle " + (x + 0.5) + " " + (y + 0.5) + " 0.18 #d9541e");
+    out.push("rect " + (n + 0.5) + " " + (n - k / 4) + " 0.6 " + (k / 4) + " #2e9a57");
+    out.push("text " + (n + 0.8) + " -0.4 手数");
+    out.push("arrow 0.5 " + (n + 0.6) + " " + (x + 0.5) + " " + (n + 0.6) + " #8a4fbf");
+    sc = sc * 0.9 + 3 * Math.sin(k);
+    best = Math.min(best, sc);
+    out.push("plot " + k + " " + sc.toFixed(2) + " 今");
+    out.push("plot " + k + " " + best.toFixed(2) + " 最良");
+    out.push("frame " + k + " 手目 (" + y + ", " + x + ")");
+  }
+  out.push("Score = 12345");
+  return out.join("\n");
+})();
+
+$("draw").onclick = () => load($("src").value);
+$("demo").onclick = () => { $("src").value = DEMO; load(DEMO); };
+$("file").onchange = e => { const f = e.target.files[0]; if (f) f.text().then(t => { $("src").value = t.length > 300000 ? t.slice(0, 300000) + "\n…（長いので表示はここまで。全部読み込んである）" : t; load(t); }); };
+document.addEventListener("dragover", e => e.preventDefault());
+document.addEventListener("drop", e => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) f.text().then(t => { $("src").value = t.length > 300000 ? t.slice(0, 300000) : t; load(t); }); });
+$("first").onclick = () => { stop(); go(0); };
+$("last").onclick = () => { stop(); go(frames.length - 1); };
+$("prev").onclick = () => { stop(); go(cur - 1); };
+$("next").onclick = () => { stop(); go(cur + 1); };
+$("play").onclick = play;
+$("sl").oninput = e => { stop(); go(Number(e.target.value)); };
+$("fps").onchange = () => { if (timer) { stop(); play(); } };
+$("flip").onchange = render;
+$("fit").onclick = () => { fit(); render(); };
+for (const id of ["lx", "ly", "dots", "xc", "yc"]) $(id).onchange = chart;
+window.addEventListener("resize", () => { render(); chart(); });
+document.addEventListener("keydown", e => {
+  if (e.target.tagName === "TEXTAREA" || e.target.tagName === "SELECT") return;
+  if (e.key === "ArrowLeft") { stop(); go(cur - 1); }
+  else if (e.key === "ArrowRight") { stop(); go(cur + 1); }
+  else if (e.key === "Home") { stop(); go(0); }
+  else if (e.key === "End") { stop(); go(frames.length - 1); }
+  else if (e.key === " ") { play(); }
+  else return;
+  e.preventDefault();
+});
+
+const cv = $("cv");
+let drag = null;
+cv.addEventListener("wheel", e => {
+  e.preventDefault();
+  const r = cv.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top, f = sy();
+  const wx = (mx - r.width / 2) / view.s + view.cx, wy = (my - r.height / 2) / (view.s * f) + view.cy;
+  view.s *= e.deltaY < 0 ? 1.2 : 1 / 1.2;
+  view.cx = wx - (mx - r.width / 2) / view.s; view.cy = wy - (my - r.height / 2) / (view.s * f);
+  render();
+}, { passive: false });
+cv.addEventListener("mousedown", e => { drag = { x: e.clientX, y: e.clientY, cx: view.cx, cy: view.cy }; cv.style.cursor = "grabbing"; });
+window.addEventListener("mouseup", () => { drag = null; cv.style.cursor = "grab"; });
+window.addEventListener("mousemove", e => {
+  const r = cv.getBoundingClientRect(), f = sy();
+  if (drag) { view.cx = drag.cx - (e.clientX - drag.x) / view.s; view.cy = drag.cy - (e.clientY - drag.y) / (view.s * f); render(); }
+  if (e.target === cv && frames.length) {
+    const wx = (e.clientX - r.left - r.width / 2) / view.s + view.cx, wy = (e.clientY - r.top - r.height / 2) / (view.s * f) + view.cy;
+    $("pos").textContent = "x " + fmt(+wx.toFixed(3)) + "  y " + fmt(+wy.toFixed(3)) + "  （行 " + Math.floor(wy) + " 列 " + Math.floor(wx) + "）";
+  }
+});
+cv.addEventListener("dblclick", () => { fit(); render(); });
+$("ch").addEventListener("mousemove", e => { const r = $("ch").getBoundingClientRect(); hover = { x: e.clientX - r.left, y: e.clientY - r.top }; chart(); });
+
+const q = new URLSearchParams(location.search);
+if (q.has("demo")) { $("src").value = DEMO; load(DEMO); }
+if (q.has("frame")) go(Number(q.get("frame")));
+</script>
+</body>
+</html>

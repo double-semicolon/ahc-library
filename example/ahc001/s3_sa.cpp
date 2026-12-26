@@ -1,0 +1,123 @@
+#include "base.h"
+
+struct Rect
+{
+    ll x1, y1, x2, y2;
+};
+
+struct RectSA
+{
+    ll n, w;
+    vector<ll> px, py, r;
+    vector<Rect> b;
+    double cost = 0;
+    ll pe = 80, pm = 15;
+    double d0, d1;
+    RectSA(ll w_, vector<ll> px_, vector<ll> py_, vector<ll> r_) : n(px_.size()), w(w_), px(px_), py(py_), r(r_), b(n), d0(w_ / 10.0), d1(w_ / 1000.0)
+    {
+        rep(i, n) b[i] = {px[i], py[i], px[i] + 1, py[i] + 1};
+    }
+    bool hit(const Rect& p, const Rect& q) const
+    {
+        return p.x1 < q.x2 && q.x1 < p.x2 && p.y1 < q.y2 && q.y1 < p.y2;
+    }
+    bool inside(ll i, const Rect& t) const
+    {
+        return 0 <= t.x1 && t.x2 <= w && 0 <= t.y1 && t.y2 <= w && t.x1 <= px[i] && px[i] < t.x2 && t.y1 <= py[i] && py[i] < t.y2;
+    }
+    bool over(ll i, const Rect& t) const
+    {
+        rep(j, n) if (j != i && hit(t, b[j])) return true;
+        return false;
+    }
+    double val(ll i, const Rect& t) const
+    {
+        double s = (double)(t.x2 - t.x1) * (t.y2 - t.y1);
+        double q = 1 - min(s, (double)r[i]) / max(s, (double)r[i]);
+        return q * q;
+    }
+    double full() const
+    {
+        double c = 0;
+        rep(i, n) c += val(i, b[i]);
+        return c;
+    }
+    ll anneal(double tl, double t0, double t1)
+    {
+        cost = full();
+        vector<Rect> bb = b;
+        double bc = cost;
+        double st = timer.ms(), T = t0;
+        ll dm = 1;
+        ll it = 0;
+        for (;; it++)
+        {
+            if ((it & 255) == 0)
+            {
+                if (cost < bc)
+                {
+                    bc = cost;
+                    bb = b;
+                }
+                double now = timer.ms();
+                if (now >= tl)
+                    break;
+                double p = (now - st) / (tl - st);
+                T = t0 * pow(t1 / t0, p);
+                dm = max(1LL, (ll)(d0 + (d1 - d0) * p));
+            }
+            ll i = rng.rnd(n);
+            Rect t = b[i];
+            ll ty = rng.rnd(100);
+            ll u = rng.rnd(1, dm + 1);
+            if (rng.rnd(2))
+                u = -u;
+            if (ty < pe)
+            {
+                ll k = rng.rnd(4);
+                if (k == 0)
+                    t.x1 += u;
+                else if (k == 1)
+                    t.y1 += u;
+                else if (k == 2)
+                    t.x2 += u;
+                else
+                    t.y2 += u;
+            }
+            else if (ty < pe + pm)
+            {
+                if (rng.rnd(2))
+                    t.x1 += u, t.x2 += u;
+                else
+                    t.y1 += u, t.y2 += u;
+            }
+            else
+                t = {px[i], py[i], px[i] + 1, py[i] + 1};
+            if (!inside(i, t))
+                continue;
+            double d = val(i, t) - val(i, b[i]);
+            if ((d <= 0 || rng.rnd01() < exp(-d / T)) && !over(i, t))
+            {
+                b[i] = t;
+                cost += d;
+            }
+        }
+        b = bb;
+        cost = bc;
+        return it;
+    }
+};
+
+int main(int argc, char** argv)
+{
+    double tl = argc > 1 ? atof(argv[1]) : 4800;
+    ll n;
+    cin >> n;
+    vll x(n), y(n), r(n);
+    rep(i, n) cin >> x[i] >> y[i] >> r[i];
+    RectSA sa(10000, x, y, r);
+    ll it = sa.anneal(tl, 0.1, 0.001);
+    cerr << "iter = " << it << lf;
+    cerr << "Score = " << (ll)round(1e9 * (1 - sa.full() / n)) << lf;
+    rep(i, n) cout << sa.b[i].x1 << " " << sa.b[i].y1 << " " << sa.b[i].x2 << " " << sa.b[i].y2 << lf;
+}
